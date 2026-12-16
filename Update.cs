@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 static class Updater
 {
-    public const string Version = "1.0.0";   // リリースのたびに上げる。リリースのタグは v + この番号（例: v1.0.0）
+    public const string Version = "1.0.1";   // リリースのたびに上げる。リリースのタグは v + この番号（例: v1.0.0）
     const string Repo = "raisack8/taskbar-cat";
     const string AssetName = "TaskbarCat.exe";   // リリースに添付する exe の名前
     public const string ReleasesPage = "https://github.com/" + Repo + "/releases/latest";

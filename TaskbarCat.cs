@@ -30,6 +30,9 @@ class TaskbarCat : Form
     [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("psapi.dll")] static extern bool EmptyWorkingSet(IntPtr h);
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO li);
+    [DllImport("user32.dll")] static extern void mouse_event(int flags, int dx, int dy, int data, IntPtr extra);
+    struct LASTINPUTINFO { public int Size, Time; }
     struct RECT { public int L, T, R, B; }
     struct POINT { public int X, Y; public POINT(int x, int y) { X = x; Y = y; } }
     struct SIZE { public int W, H; public SIZE(int w, int h) { W = w; H = h; } }
@@ -152,6 +155,8 @@ class TaskbarCat : Form
         var menu = new ContextMenu();
         var hideItem = menu.MenuItems.Add("隠れる", (s, e) => SetHidden(!hidden));
         menu.Popup += (s, e) => hideItem.Checked = hidden;
+        var awakeItem = menu.MenuItems.Add("スリープさせない", (s, e) => { keepAwake = !keepAwake; SaveSettings(); });
+        menu.Popup += (s, e) => awakeItem.Checked = keepAwake;
         var tasks = menu.MenuItems.Add("タスク");
         FillTasksMenu(tasks);
         tasks.Popup += (s, e) => FillTasksMenu(tasks);   // 開くたびに oneshot.txt から作り直す
@@ -578,6 +583,7 @@ class TaskbarCat : Form
                 else if (k == "hide") hidden = v == "1";
                 else if (k == "data") dataSetting = v;
                 else if (k == "update") updateCheck = v != "0";
+                else if (k == "awake") keepAwake = v == "1";
             }
         }
         catch { }
@@ -589,7 +595,7 @@ class TaskbarCat : Form
         {
             File.WriteAllText(iniPath, "size=" + sizeMul.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                 "\r\ntalk=" + (talkEnabled ? "1" : "0") + "\r\nfx=" + (fxEnabled ? "1" : "0") + "\r\nhide=" + (hidden ? "1" : "0") + "\r\ndata=" + dataSetting +
-                "\r\nupdate=" + (updateCheck ? "1" : "0") + "\r\n");
+                "\r\nupdate=" + (updateCheck ? "1" : "0") + "\r\nawake=" + (keepAwake ? "1" : "0") + "\r\n");
         }
         catch { }
     }
@@ -1061,6 +1067,7 @@ class TaskbarCat : Form
         int dt = Math.Min(200, now - lastTick);
         lastTick = now;
         if (now - nextCheck >= 0) { nextCheck = now + 2000; Check(); }
+        if (now - nextAwake >= 0) { nextAwake = now + AwakeCheckMs; KeepAwake(now); }
         CheckSchedule();   // 全画面アプリで隠れている間も実行する
         if (!Visible) return;
 
@@ -1117,6 +1124,23 @@ class TaskbarCat : Form
 
         // 歩いていない時はタイマーを間引く
         timer.Interval = mode == Mode.Walk || mode == Mode.Hide || mode == Mode.Drag ? 40 : Math.Max(30, Math.Min(250, frameEnd - now));
+    }
+
+    // スリープさせない: PC の操作が AwakeMs 無かったら、マウスを 1px 動かしてすぐ戻す（キー入力は文字が入るアプリがあるので使わない）
+    const int AwakeMs = 270000;      // 4分30秒
+    const int AwakeCheckMs = 20000;  // 調べる間隔。AwakeMs と足して 5分 を超えないこと（5分でスリープする設定に間に合わなくなる）
+    bool keepAwake;
+    int lastInput, idleFrom = Environment.TickCount, nextAwake = Environment.TickCount;
+
+    void KeepAwake(int now)
+    {
+        var li = new LASTINPUTINFO { Size = 8 };
+        if (GetLastInputInfo(ref li) && li.Time != lastInput) idleFrom = lastInput = li.Time;
+        if (!keepAwake || now - idleFrom < AwakeMs) return;
+        idleFrom = now;   // マウスを動かせない時（ロック中など）も、次は AwakeMs 後
+        var pos = Cursor.Position;
+        mouse_event(0x1, 1, 0, 0, IntPtr.Zero);   // MOVE（相対）
+        Cursor.Position = pos;                    // 相対移動で戻すとポインターの速度設定などで 1px ずれることがある
     }
 
     // 作業領域の更新と、全画面アプリ表示中は隠れる処理
